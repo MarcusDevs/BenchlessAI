@@ -1,10 +1,11 @@
 import type {
-  AccountIdentity, CheckInRecord, EntitlementRecord, ExportRequest, NotificationPreferences, OnboardingProfile,
+  AccountIdentity, CheckInRecord, EntitlementRecord, ExportRequest, InjuryRecord, NotificationPreferences, OnboardingProfile,
   PlanRecord, ProfileRecord, ProgressSnapshot, UserId, WorkoutLog,
 } from '../domain/models';
+import type { AssignedPlan, WorkoutTemplate } from '../features/plans/types';
 
 export type DataSource = 'local-preview' | 'remote';
-export type ServiceResult<T> = { ok: true; value: T; source: DataSource } | {
+export type ServiceResult<T> = { ok: true; value: T; source: DataSource; warning?: string } | {
   ok: false;
   error: { code: 'offline' | 'unavailable' | 'unauthorized' | 'email-unconfirmed' | 'not-found' | 'invalid' | 'unknown'; message: string; recoverable: boolean; debugDetails?: string };
 };
@@ -40,8 +41,22 @@ export interface CheckInService {
   save(record: CheckInRecord): Promise<ServiceResult<CheckInRecord>>;
 }
 
+export interface InjuryService {
+  list(userId: UserId): Promise<ServiceResult<InjuryRecord[]>>;
+  save(userId: UserId, record: InjuryRecord): Promise<ServiceResult<InjuryRecord>>;
+}
+
 export interface ProgressService {
   get(userId: UserId): Promise<ServiceResult<ProgressSnapshot | null>>;
+}
+
+export interface ExerciseCatalogService {
+  list(input: { offset: number; limit: number }): Promise<ServiceResult<import('../features/exercises/types').ExerciseCatalogPage>>;
+}
+
+export interface WorkoutTemplateService {
+  listPublished(): Promise<ServiceResult<WorkoutTemplate[]>>;
+  listMyAssignments(): Promise<ServiceResult<AssignedPlan[]>>;
 }
 
 export interface EntitlementService {
@@ -68,7 +83,10 @@ export type AppServices = {
   plan: PlanService;
   workouts: WorkoutLogService;
   checkIns: CheckInService;
+  injuries: InjuryService;
   progress: ProgressService;
+  exerciseCatalog: ExerciseCatalogService;
+  workoutTemplates: WorkoutTemplateService;
   entitlements: EntitlementService;
   notifications: NotificationService;
   accountPrivacy: AccountPrivacyService;

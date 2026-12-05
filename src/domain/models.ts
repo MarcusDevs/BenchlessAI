@@ -18,9 +18,12 @@ export type OnboardingProfile = {
   areas: { area: BodyArea; side: Side }[];
   face: 'front' | 'back';
   pain: number;
+  painAnswered?: boolean;
   onset: string;
+  onsetAnswered?: boolean;
   cause: string;
-  redFlags: boolean[];
+  /** null means unanswered; true/false are explicit Yes/No responses. */
+  redFlags: (boolean | null)[];
   birthYear: string;
   acknowledged: boolean;
   membership: 'Annual' | 'Monthly';
@@ -119,4 +122,35 @@ export type WorkoutHistoryEntry = {
   pain?: number;
   feel?: SessionCheckIn['feel'];
   exercises: { name: string; detail: string }[];
+};
+
+export type InjuryRecordStatus = 'active' | 'healed' | 're-injured';
+export type InjurySafetyOutcome = 'clear' | 'stop';
+export type InjurySafetyAnswer = { question: string; answeredYes: boolean | null };
+export type InjuryCheckIn = {
+  id: string;
+  createdAt: string;
+  pain: number;
+  answers: InjurySafetyAnswer[];
+  outcome: InjurySafetyOutcome;
+  note: string | null;
+  source: 'onboarding' | 'injury-entry' | 'pain-log' | 're-injury';
+};
+/** Personal injury context. Null rule progress means no reviewed rules service supplied it. */
+export type InjuryRecord = {
+  id: string;
+  userId: UserId;
+  area: BodyArea;
+  side: Side;
+  onsetLabel: string | null;
+  onsetDate: string | null;
+  status: InjuryRecordStatus;
+  safetyOutcome: InjurySafetyOutcome;
+  redFlagAnswers: InjurySafetyAnswer[];
+  initialPain: number | null;
+  checkIns: InjuryCheckIn[];
+  phaseProgress: PhaseProgress | null;
+  createdAt: string;
+  updatedAt: string;
+  syncPending?: boolean;
 };

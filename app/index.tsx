@@ -11,7 +11,7 @@ import { benchlessColors, designTokens, type ColorScheme } from '../src/design/t
 import { AppearancePicker, type AppearancePreference } from '../src/design/AppearancePicker';
 import {
   bodyMapMarkers, equipmentOptions, experienceLevels, goals, lowerBackRedFlagQuestions,
-  redFlagQuestions, sectionLabels, weekDays,
+  redFlagQuestions, sectionLabels, supportedBodyAreas, weekDays,
   type BodyArea, type InjuryStatus, type Side,
 } from '../src/onboarding/content';
 import { clearOnboarding, loadOnboarding, saveOnboarding } from '../src/onboarding/localOnboardingStore';
@@ -66,8 +66,8 @@ const APPEARANCE_STORAGE_KEY = 'benchless.appearance.v1';
 
 const initialData: OnboardingData = {
   goal: 'Build muscle', experience: 'Intermediate', equipment: ['Dumbbells at home'], cardio: false,
-  days: [0, 1, 3, 4], injuryStatus: 'I’m managing an injury', area: 'Knee', side: 'Left', areas: [{ area: 'Knee', side: 'Left' }], face: 'front',
-  pain: 2, onset: 'This week', cause: '', redFlags: Array(redFlagQuestions.length + lowerBackRedFlagQuestions.length).fill(false),
+  days: [0, 1, 3, 4], injuryStatus: 'No current injury', area: 'Knee', side: 'Left', areas: [], face: 'front',
+  pain: 0, painAnswered: false, onset: 'This week', onsetAnswered: false, cause: '', redFlags: Array(redFlagQuestions.length + lowerBackRedFlagQuestions.length).fill(null),
   birthYear: '', acknowledged: false, membership: 'Annual', trainingTime: '18:00',
   workoutReminders: true, sessionCheckIns: true,
 };
@@ -89,7 +89,6 @@ function formatArea(area: BodyArea, side: Side) {
   return `${side} ${area.toLowerCase()}`;
 }
 
-const supportedBodyAreas: BodyArea[] = ['Knee', 'Lower back', 'Shoulder', 'Ankle'];
 
 function timeLabel(time: string) {
   return time;
@@ -125,7 +124,7 @@ function ToggleRow({ title, detail, value, onPress, styles }: { title: string; d
   );
 }
 
-function BodyIllustration({ face, areas, onToggle, styles }: { face: Face; areas: { area: BodyArea; side: Side }[]; onToggle: (area: BodyArea, side: Side) => void; styles: AppStyles }) {
+function BodyIllustration({ face, areas, onToggle, onComingSoon, styles }: { face: Face; areas: { area: BodyArea; side: Side }[]; onToggle: (area: BodyArea, side: Side) => void; onComingSoon: (area: BodyArea) => void; styles: AppStyles }) {
   const spots = bodyMapMarkers.filter((spot) => spot.face === face);
   return (
     <View style={styles.bodyPanel}>
@@ -134,11 +133,11 @@ function BodyIllustration({ face, areas, onToggle, styles }: { face: Face; areas
           ? <Image source={require('../assets/onboarding/body-map-front-supported.jpg')} style={styles.bodyPhoto} resizeMode="cover" accessibilityLabel="Front view body map with supported areas" />
           : <Image source={require('../assets/onboarding/body-map-back-supported.jpg')} style={[styles.bodyPhoto, styles.backPhoto]} resizeMode="contain" accessibilityLabel="Back view body map with supported areas" />}
         {spots.map((spot, index) => {
-          const selected = areas.some((item) => item.area === spot.area && item.side === spot.side);
+          const selected = spot.supported && areas.some((item) => item.area === spot.area && item.side === spot.side);
           return (
-            <Pressable key={`${spot.area}-${spot.side}-${index}`} onPress={() => onToggle(spot.area, spot.side)} hitSlop={17} accessibilityRole="button"
-              accessibilityLabel={`Toggle ${spot.side} ${spot.area}`} accessibilityState={{ selected }} style={[styles.bodyHotspot, { left: `${spot.left}%`, top: `${spot.top}%` }]}>
-              {selected ? <View style={styles.markerSelected} /> : null}
+            <Pressable key={`${spot.area}-${spot.side}-${index}`} onPress={() => spot.supported ? onToggle(spot.area, spot.side) : onComingSoon(spot.area)} hitSlop={0} accessibilityRole="button"
+              accessibilityLabel={spot.supported ? `Select ${spot.side} ${spot.area}` : `${spot.area}, coming soon. Does not change your plan.`} accessibilityState={{ selected, disabled: !spot.supported }} style={[styles.bodyHotspot, { left: `${spot.left}%`, top: `${spot.top}%` }]}>
+              <View style={[styles.markerDot, selected && styles.markerSelected, !spot.supported && styles.markerComingSoon]} />
             </Pressable>
           );
         })}
@@ -159,11 +158,15 @@ export default function OnboardingScreen() {
   const [data, setData] = useState<OnboardingData>(initialData);
   const [completedAt, setCompletedAt] = useState<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [appearanceHydrated, setAppearanceHydrated] = useState(false);
   const [account, setAccount] = useState<AccountIdentity | null>(null);
   const [savingAccountSetup, setSavingAccountSetup] = useState(false);
   const [accountSetupError, setAccountSetupError] = useState('');
   const [remindersActive, setRemindersActive] = useState(false);
   const [draftSaveError, setDraftSaveError] = useState('');
+  const [comingSoonMessage, setComingSoonMessage] = useState('');
+  const [redFlagError, setRedFlagError] = useState('');
+  const [injuryContextError, setInjuryContextError] = useState('');
   const systemScheme = useColorScheme();
   const [appearancePreference, setAppearancePreference] = useState<AppearancePreference>('system');
   const appearanceChanged = useRef(false);
@@ -178,12 +181,15 @@ export default function OnboardingScreen() {
     let active = true;
     void AsyncStorage.getItem(APPEARANCE_STORAGE_KEY).then((saved) => {
       if (active && !appearanceChanged.current && (saved === 'system' || saved === 'light' || saved === 'dark')) setAppearancePreference(saved);
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => {
+      if (active) setAppearanceHydrated(true);
+    });
     return () => { active = false; };
   }, []);
 
   function changeAppearance(value: AppearancePreference) {
     appearanceChanged.current = true;
+    setAppearanceHydrated(true);
     setAppearancePreference(value);
     void AsyncStorage.setItem(APPEARANCE_STORAGE_KEY, value).catch(() => undefined);
   }
@@ -234,10 +240,11 @@ export default function OnboardingScreen() {
   useEffect(() => {
     if (isHydrated) void saveOnboarding(data, completedAt, screen).catch(() => undefined);
   }, [data, completedAt, screen, isHydrated]);
-  // A year-only picker cannot confirm a birthday, so use a conservative Jan 1 cutoff.
+  // The FRD intake collects year only; the account flow uses this same age gate.
   const isAdult = isAdultBirthYear(data.birthYear);
-  const questions = useMemo(() => [...redFlagQuestions, ...(data.area === 'Lower back' ? lowerBackRedFlagQuestions : [])], [data.area]);
-  const hasRedFlag = data.redFlags.slice(0, questions.length).some(Boolean);
+  const includesLowerBack = data.area === 'Lower back' || data.areas.some((item) => item.area === 'Lower back');
+  const questions = useMemo(() => [...redFlagQuestions, ...(includesLowerBack ? lowerBackRedFlagQuestions : [])], [includesLowerBack]);
+  const hasRedFlag = data.redFlags.slice(0, questions.length).some((answer) => answer === true);
   const activeDays = weekDays.filter((_, index) => data.days.includes(index));
   const isInjury = data.injuryStatus !== 'No current injury';
 
@@ -263,9 +270,10 @@ export default function OnboardingScreen() {
     const equipment = data.equipment.includes(item) ? data.equipment.filter((entry) => entry !== item) : [...data.equipment, item];
     update('equipment', equipment);
   }
-  function toggleFlag(index: number) {
+  function setRedFlagAnswer(index: number, answer: boolean) {
     const redFlags = [...data.redFlags];
-    redFlags[index] = !redFlags[index];
+    redFlags[index] = answer;
+    setRedFlagError('');
     update('redFlags', redFlags);
   }
   async function signOut() {
@@ -282,14 +290,16 @@ export default function OnboardingScreen() {
   }
   function toggleBodyArea(area: BodyArea, side: Side) {
     if (!supportedBodyAreas.includes(area)) return;
+    setComingSoonMessage('');
     const exists = data.areas.some((item) => item.area === area && item.side === side);
     const areas = exists ? data.areas.filter((item) => item.area !== area || item.side !== side) : [...data.areas, { area, side }];
     update('areas', areas);
     const supported = areas.find((item) => supportedBodyAreas.includes(item.area));
-    if (supported) {
-      update('area', supported.area);
-      update('side', supported.side);
-    }
+    update('area', supported?.area ?? 'Knee');
+    update('side', supported?.side ?? 'Left');
+  }
+  function showComingSoonArea(area: BodyArea) {
+    setComingSoonMessage(`${area} isn’t supported for plan changes yet. This marker does not change your training setup.`);
   }
   function changeAreaSide(area: BodyArea, currentSide: Side, nextSide: Side) {
     if (currentSide === nextSide) return;
@@ -312,8 +322,19 @@ export default function OnboardingScreen() {
           return;
         }
         go(7); break;
-      case 7: go(8); break;
-      case 8: if (hasRedFlag) go(15); else go(9); break;
+      case 7:
+        if (!data.painAnswered || !data.onsetAnswered) {
+          setInjuryContextError('Choose a pain level and when it started to continue.');
+          return;
+        }
+        go(8); break;
+      case 8:
+        if (questions.some((_, index) => typeof data.redFlags[index] !== 'boolean')) {
+          setRedFlagError('Answer Yes or No for each safety question before continuing.');
+          return;
+        }
+        if (hasRedFlag) go(15); else go(9);
+        break;
       case 9:
         if (isAdult && data.acknowledged) {
           try {
@@ -457,15 +478,15 @@ export default function OnboardingScreen() {
     2: { eyebrow: '02 / YOUR TRAINING', title: 'Start where you are.', body: 'Your experience helps us set a sensible starting point.' },
     3: { eyebrow: '03 / YOUR TRAINING', title: 'What’s available to you?', body: 'We’ll suggest movements you have the equipment for.' },
     4: { eyebrow: '04 / YOUR TRAINING', title: 'Make room for progress.', body: 'Pick the days that realistically fit your week.' },
-    5: { eyebrow: '05 / YOUR BODY', title: 'How’s your body feeling?', body: 'We’ll use this to adapt your training, not to diagnose an injury.' },
+    5: { eyebrow: '05 / YOUR BODY', title: 'How’s your body feeling?', body: 'Choose no current injury, an area you’re managing, or one you’re returning from.' },
     6: { eyebrow: '05 / YOUR BODY', title: 'Where do you need support?', body: 'Tap the area that needs support. You can change it at any time.' },
-    7: { eyebrow: '05 / YOUR BODY', title: 'How does it feel?', body: 'A little context helps shape a careful starting point.' },
+    7: { eyebrow: '05 / YOUR BODY', title: 'How does it feel?', body: 'Share your pain level and when it began. This is training context, not a diagnosis.' },
     8: { eyebrow: '05 / YOUR BODY', title: 'A quick safety check.', body: 'Tell us if any of these are happening right now.' },
-    9: { eyebrow: '06 / YOUR BODY', title: 'A little context. A safer start.', body: 'Benchless AI is designed for adults aged 18 and over.' },
+    9: { eyebrow: '06 / ADULT ACCESS', title: 'A little context. A safer start.', body: 'Benchless AI is designed for adults aged 18 and over.' },
     10: { eyebrow: '07 / YOUR ACCOUNT', title: 'Keep your setup with you.', body: 'Create an account or sign in to save your plan and preferences.' },
-    11: { eyebrow: '08 / YOUR PLAN', title: 'Your first week, rethought.', body: `${activeDays.length} sessions shaped around the days you chose.` },
-    12: { eyebrow: '09 / 14-DAY TRIAL', title: 'Try Benchless for 14 days.', body: 'No payment details are needed for this offer preview.' },
-    13: { eyebrow: '10 / READY TO GO', title: 'A nudge, when you want it.', body: 'Choose a time that works for you. You can change this later.' },
+    11: { eyebrow: '08 / YOUR PLAN', title: 'Preview your first week.', body: `${activeDays.length} scheduled ${activeDays.length === 1 ? 'day' : 'days'} from the choices you made.` },
+    12: { eyebrow: '09 / 14-DAY OFFER', title: 'Your 14-day offer preview.', body: 'No card is needed for this preview. It does not start a trial or purchase.' },
+    13: { eyebrow: '10 / READY TO GO', title: 'Reminders, on your terms.', body: 'Choose whether Benchless can remind you about scheduled workouts and check-ins.' },
     14: { eyebrow: 'SETUP COMPLETE', title: 'You’re ready to move.', body: 'Your account and preferences are saved. Your training area is ready.' },
   };
   const page = headlines[screen];
@@ -477,7 +498,7 @@ export default function OnboardingScreen() {
     </Pressable>;
   }
 
-  if (!isHydrated) {
+  if (!isHydrated || !appearanceHydrated) {
     return <SafeAreaView style={styles.safe} edges={['top', 'bottom']}><StatusBar barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.background} /><View style={styles.loadingState}><BrandMark styles={styles}/><Text style={styles.brandText}>BENCHLESS</Text></View></SafeAreaView>;
   }
 
@@ -519,6 +540,7 @@ export default function OnboardingScreen() {
       appearancePreference={appearancePreference}
       onAppearanceChange={changeAppearance}
       hasInjury={isInjury}
+      userId={account.userId}
       selectedArea={formatArea(data.area, data.side)}
       onboarding={{ ...data, completedAt }}
       fullName={account.fullName ?? ''}
@@ -553,7 +575,7 @@ export default function OnboardingScreen() {
           <ScrollView key={screen} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {screen === 0 ? <>
               <Text style={styles.welcomeTitle}>Keep moving.{ '\n' }On your terms.</Text>
-              <Text style={styles.welcomeBody}>Adaptive strength training that works around your injury. And with your life.</Text>
+              <Text style={styles.welcomeBody}>Strength training shaped around your goals, equipment, and how you feel.</Text>
               <AppearancePicker value={appearancePreference} scheme={themeMode} onChange={changeAppearance} />
               <HeroArtwork styles={styles} />
               <View style={styles.welcomePill}><View style={styles.liveDot} /><Text style={styles.welcomePillText}>TRAIN AROUND IT. KEEP MOVING.</Text></View>
@@ -587,6 +609,7 @@ export default function OnboardingScreen() {
 
             {screen === 5 ? <>
               <View style={styles.options}>{(['No current injury', 'I’m managing an injury', 'I’m returning from injury'] as InjuryStatus[]).map((item, index) => <OptionCard key={item} title={item} detail={['Build my standard training plan.', 'Choose an area on the next screen.', 'Ease back into training gradually.'][index]} selected={data.injuryStatus === item} onPress={() => update('injuryStatus', item)} styles={styles} />)}</View>
+              <View style={styles.calmCard}><Text style={styles.calmTitle}>Coaching, not medical advice.</Text><Text style={styles.optionDetail}>Benchless AI doesn’t diagnose or treat injuries. Follow your clinician’s advice.</Text></View>
               <Text style={styles.safetyCopy}>If you have new, severe or worsening pain, seek advice from a qualified clinician before training.</Text>
             </> : null}
 
@@ -594,7 +617,9 @@ export default function OnboardingScreen() {
               <View style={styles.faceSwitch}>
                 {(['front', 'back'] as Face[]).map((face) => <Pressable key={face} onPress={() => update('face', face)} style={[styles.faceButton, data.face === face && styles.faceButtonActive]}><Text style={[styles.faceButtonText, data.face === face && styles.faceButtonTextActive]}>{face === 'front' ? 'Front view' : 'Back view'}</Text></Pressable>)}
               </View>
-              <BodyIllustration face={data.face} areas={data.areas} onToggle={toggleBodyArea} styles={styles} />
+              <BodyIllustration face={data.face} areas={data.areas} onToggle={toggleBodyArea} onComingSoon={showComingSoonArea} styles={styles} />
+              <View style={styles.markerLegend}><View style={styles.markerLegendDot}/><Text style={styles.optionDetail}>Supported for this setup</Text><View style={styles.markerLegendHollow}/><Text style={styles.optionDetail}>Coming soon</Text></View>
+              {comingSoonMessage ? <Text accessibilityLiveRegion="polite" style={styles.smallNote}>{comingSoonMessage}</Text> : null}
               <View style={styles.areaList}>{data.areas.map((item) => <View key={`${item.area}-${item.side}`} style={styles.selectedArea}>
                 <View style={styles.optionCopy}><Text style={styles.optionTitle}>{item.area}</Text><Text style={styles.optionDetail}>Selected: {formatArea(item.area, item.side)}</Text></View>
                 <View style={styles.sideActions}>{(['Left', 'Right'] as Side[]).map((side) => <Pressable key={side} accessibilityRole="button" accessibilityLabel={`${side} ${item.area}`} accessibilityState={{ selected: item.side === side }} onPress={() => changeAreaSide(item.area, item.side, side)} style={[styles.sideButton, item.side === side && styles.sideButtonSelected]}><Text style={[styles.sideButtonText, item.side === side && styles.sideButtonTextSelected]}>{side === 'Left' ? 'L' : 'R'}</Text></Pressable>)}
@@ -607,19 +632,21 @@ export default function OnboardingScreen() {
             {screen === 7 ? <>
               <View style={styles.painCard}>
                 <Text style={styles.fieldLabel}>PAIN RIGHT NOW</Text>
-                <View style={styles.painScale}>{[0, 1, 2, 3, 4, 5].map((value) => <Pressable key={value} onPress={() => update('pain', value)} accessibilityRole="radio" accessibilityLabel={`Pain ${value} of 5`} accessibilityState={{ selected: data.pain === value }} style={[styles.painNumber, data.pain === value && styles.painNumberSelected]}><Text style={[styles.painNumberText, data.pain === value && styles.painNumberTextSelected]}>{value}</Text></Pressable>)}</View>
+                <View style={styles.painScale}>{[0, 1, 2, 3, 4, 5].map((value) => <Pressable key={value} onPress={() => { update('pain', value); update('painAnswered', true); setInjuryContextError(''); }} accessibilityRole="radio" accessibilityLabel={`Pain ${value} of 5`} accessibilityState={{ selected: data.pain === value && data.painAnswered }} style={[styles.painNumber, data.pain === value && data.painAnswered && styles.painNumberSelected]}><Text style={[styles.painNumberText, data.pain === value && data.painAnswered && styles.painNumberTextSelected]}>{value}</Text></Pressable>)}</View>
                 <View style={styles.scaleEnds}><Text style={styles.scaleText}>No pain</Text><Text style={styles.scaleText}>A lot of pain</Text></View>
                 <Text style={styles.fieldLabel}>WHEN DID IT START?</Text>
-                <View style={styles.onsetRow}>{['Today', 'This week', 'Longer ago'].map((item) => <Pressable key={item} onPress={() => update('onset', item)} style={[styles.onsetChip, data.onset === item && styles.onsetChipSelected]}><Text style={[styles.onsetText, data.onset === item && styles.onsetTextSelected]}>{item}</Text></Pressable>)}</View>
+                <View style={styles.onsetRow}>{['Today', 'This week', 'Longer ago'].map((item) => <Pressable key={item} onPress={() => { update('onset', item); update('onsetAnswered', true); setInjuryContextError(''); }} accessibilityRole="radio" accessibilityState={{ selected: data.onset === item && data.onsetAnswered }} style={[styles.onsetChip, data.onset === item && data.onsetAnswered && styles.onsetChipSelected]}><Text style={[styles.onsetText, data.onset === item && data.onsetAnswered && styles.onsetTextSelected]}>{item}</Text></Pressable>)}</View>
                 <Text style={[styles.fieldLabel, styles.causeLabel]}>ANYTHING ELSE? (OPTIONAL)</Text>
                 <TextInput value={data.cause} onChangeText={(value) => update('cause', value)} placeholder="A short note about what happened" placeholderTextColor={colors.dim} style={styles.textInput} maxLength={120} returnKeyType="done" />
               </View>
+              {injuryContextError ? <Text accessibilityRole="alert" style={styles.validationText}>{injuryContextError}</Text> : null}
               <Text style={styles.smallNote}>Your answers help us understand your training context. They aren’t used to diagnose a condition.</Text>
             </> : null}
 
             {screen === 8 ? <>
-              <View style={styles.options}>{questions.map((question, index) => <Pressable key={question} onPress={() => toggleFlag(index)} accessibilityRole="checkbox" accessibilityState={{ checked: data.redFlags[index] }} style={({ pressed }) => [styles.flagCard, pressed && styles.pressed]}><View style={[styles.checkbox, data.redFlags[index] && styles.checkboxOn]}>{data.redFlags[index] ? <Text style={styles.checkboxTick}>✓</Text> : null}</View><Text style={styles.flagText}>{question}</Text></Pressable>)}</View>
-              <View style={styles.calmCard}><Text style={styles.calmTitle}>{hasRedFlag ? 'A yes answer pauses setup.' : 'A careful next step.'}</Text><Text style={styles.optionDetail}>If you answer yes to any item, we’ll pause setup and suggest getting checked before training.</Text></View>
+              <View style={styles.options}>{questions.map((question, index) => <View key={question} style={styles.flagCard}><Text style={styles.flagText}>{question}</Text><View style={styles.flagChoices}>{([false, true] as const).map((answer) => { const label = answer ? 'Yes' : 'No'; const selected = data.redFlags[index] === answer; return <Pressable key={label} onPress={() => setRedFlagAnswer(index, answer)} accessibilityRole="radio" accessibilityLabel={`${label}: ${question}`} accessibilityState={{ selected }} style={[styles.flagChoice, selected && styles.flagChoiceSelected, answer && selected && styles.flagChoiceDanger]}><Text style={[styles.flagChoiceText, selected && styles.flagChoiceTextSelected]}>{label}</Text></Pressable>; })}</View></View>)}</View>
+              {redFlagError ? <Text accessibilityRole="alert" style={styles.validationText}>{redFlagError}</Text> : null}
+              <View style={styles.calmCard}><Text style={styles.calmTitle}>{hasRedFlag ? 'Setup paused for a safety check.' : 'Answer each question to continue.'}</Text><Text style={styles.optionDetail}>Any Yes pauses injury plan setup. A qualified clinician can help you decide when it’s appropriate to train.</Text></View>
             </> : null}
 
             {screen === 9 ? <>
@@ -637,23 +664,22 @@ export default function OnboardingScreen() {
             </> : null}
 
             {screen === 11 ? <>
-              <View style={styles.planNotice}><Text style={styles.planNoticeTitle}>Your starting week</Text><Text style={styles.optionDetail}>Built around your {data.days.length}-day schedule · {data.goal.toLowerCase()} · {data.experience.toLowerCase()}</Text></View>
-              <View style={styles.sessionList}>{activeDays.map((day, index) => <View key={day.name} style={styles.planSession}><Text style={styles.planSessionDay}>{day.name.slice(0, 3).toUpperCase()}</Text><View style={styles.optionCopy}><Text style={styles.optionTitle}>{index % 2 === 0 ? 'Upper body' : 'Lower body'}</Text><Text style={styles.optionDetail}>{isInjury && index % 2 === 1 ? `Check-in: ${formatArea(data.area, data.side)}` : `${index % 2 === 0 ? '6 exercises · 45' : '5 exercises · 40'} min`}</Text></View>{isInjury && index % 2 === 1 ? <View style={styles.adaptedBadge}><Text style={styles.adaptedText}>REVIEW</Text></View> : null}</View>)}</View>
-              <View style={styles.calmCard}><Text style={styles.calmTitle}>{isInjury ? 'Built around your check-in.' : 'A steady place to start.'}</Text><Text style={styles.optionDetail}>{isInjury ? `Your ${formatArea(data.area, data.side).toLowerCase()} check-in will stay with your plan.` : 'Your starting plan can adapt as you log sessions and check-ins.'}</Text></View>
+              <View style={styles.planNotice}><Text style={styles.planNoticeTitle}>Your starting-week schedule</Text><Text style={styles.optionDetail}>A preview of your selected training days · {data.goal.toLowerCase()} · {data.experience.toLowerCase()}</Text><View style={styles.adaptedBadge}><Text style={styles.adaptedText}>SCHEDULE PREVIEW</Text></View></View>
+              <View style={styles.sessionList}>{activeDays.map((day, index) => <View key={day.name} style={styles.planSession}><Text style={styles.planSessionDay}>{day.name.slice(0, 3).toUpperCase()}</Text><View style={styles.optionCopy}><Text style={styles.optionTitle}>{isInjury ? 'Training session' : index % 2 === 0 ? 'Upper body · example' : 'Lower body · example'}</Text><Text style={styles.optionDetail}>{isInjury ? 'Exercise choices need a reviewed injury rules service.' : 'Example split · exercise details aren’t personalized yet.'}</Text></View></View>)}</View>
+              {isInjury ? <View style={styles.calmCard}><Text style={styles.calmTitle}>Your injury answers are saved.</Text><Text style={styles.optionDetail}>Selected: {data.areas.map((item) => formatArea(item.area, item.side)).join(', ')}. You answered No to each safety question. This build has no reviewed injury rules service, so it does not apply or claim exercise changes.</Text></View> : <View style={styles.calmCard}><Text style={styles.calmTitle}>A standard starting point.</Text><Text style={styles.optionDetail}>Your goal, experience, equipment, and training days are saved. This example schedule isn’t a generated exercise plan.</Text></View>}
             </> : null}
 
             {screen === 12 ? <>
-              <View style={styles.membershipOption}><View style={styles.optionCopy}><Text style={styles.optionTitle}>14 days · No card required</Text><Text style={styles.optionDetail}>The trial offer is shown here. This build does not start a trial or collect payment details.</Text></View><View style={[styles.adaptedBadge]}><Text style={styles.adaptedText}>PREVIEW</Text></View></View>
-              <Pressable onPress={() => update('membership', 'Annual')} style={[styles.membershipOption, data.membership === 'Annual' && styles.membershipSelected]}><View style={styles.optionCopy}><Text style={styles.optionTitle}>After the trial · Annual</Text><Text style={styles.optionDetail}>Price and billing will be confirmed when subscriptions are connected.</Text></View><View style={[styles.radio, data.membership === 'Annual' && styles.radioSelected]}>{data.membership === 'Annual' ? <Text style={styles.radioTick}>✓</Text> : null}</View></Pressable>
-              <Pressable onPress={() => update('membership', 'Monthly')} style={[styles.membershipOption, data.membership === 'Monthly' && styles.membershipSelected]}><View style={styles.optionCopy}><Text style={styles.optionTitle}>After the trial · Monthly</Text><Text style={styles.optionDetail}>Choose monthly billing when subscriptions become available.</Text></View><View style={[styles.radio, data.membership === 'Monthly' && styles.radioSelected]}>{data.membership === 'Monthly' ? <Text style={styles.radioTick}>✓</Text> : null}</View></Pressable>
-              <View style={styles.timeline}>{[['01', 'Review your plan', 'See how onboarding shapes your first week.'], ['02', 'Create or sign in', 'Keep your setup attached to your account.'], ['03', 'Trial activation', 'A live trial starts only when account and billing services support it.']].map(([number, title, detail]) => <View key={number} style={styles.timelineRow}><Text style={styles.timelineNumber}>{number}</Text><View style={styles.optionCopy}><Text style={styles.optionTitle}>{title}</Text><Text style={styles.optionDetail}>{detail}</Text></View></View>)}</View>
+              <View style={styles.membershipOption}><View style={styles.optionCopy}><Text style={styles.optionTitle}>14 days · No card required</Text><Text style={styles.optionDetail}>Offer preview only. No trial starts and no payment is collected in this build.</Text></View><View style={styles.adaptedBadge}><Text style={styles.adaptedText}>PREVIEW</Text></View></View>
+              <Pressable accessibilityRole="radio" accessibilityState={{ selected: data.membership === 'Annual' }} onPress={() => update('membership', 'Annual')} style={[styles.membershipOption, data.membership === 'Annual' && styles.membershipSelected]}><View style={styles.optionCopy}><Text style={styles.optionTitle}>Annual after the offer</Text><Text style={styles.optionDetail}>Price and billing period will be shown when store products are connected.</Text></View><View style={[styles.radio, data.membership === 'Annual' && styles.radioSelected]}>{data.membership === 'Annual' ? <Text style={styles.radioTick}>✓</Text> : null}</View></Pressable>
+              <Pressable accessibilityRole="radio" accessibilityState={{ selected: data.membership === 'Monthly' }} onPress={() => update('membership', 'Monthly')} style={[styles.membershipOption, data.membership === 'Monthly' && styles.membershipSelected]}><View style={styles.optionCopy}><Text style={styles.optionTitle}>Monthly after the offer</Text><Text style={styles.optionDetail}>Price and billing period will be shown when store products are connected.</Text></View><View style={[styles.radio, data.membership === 'Monthly' && styles.radioSelected]}>{data.membership === 'Monthly' ? <Text style={styles.radioTick}>✓</Text> : null}</View></Pressable>
             </> : null}
 
             {screen === 13 ? <>
               <View style={styles.timeCard}><Text style={styles.fieldLabel}>TRAINING TIME</Text><View style={styles.timeValueRow}><Pressable onPress={() => adjustTrainingTime(-1)} accessibilityLabel="Earlier training time" style={styles.yearArrow}><Text style={styles.yearArrowText}>−</Text></Pressable><Text style={styles.timeValue}>{timeLabel(data.trainingTime)}</Text><Pressable onPress={() => adjustTrainingTime(1)} accessibilityLabel="Later training time" style={styles.yearArrow}><Text style={styles.yearArrowText}>+</Text></Pressable></View><Text style={styles.optionDetail}>On {activeDays.map((day) => day.name.slice(0, 3)).join(', ') || 'your training days'}</Text></View>
               <ToggleRow title="Workout reminders" detail="A nudge on your training days." value={data.workoutReminders} onPress={() => update('workoutReminders', !data.workoutReminders)} styles={styles} />
               <ToggleRow title="Session check-ins" detail="Tell us how your body felt." value={data.sessionCheckIns} onPress={() => update('sessionCheckIns', !data.sessionCheckIns)} styles={styles} />
-              <View style={styles.notificationPreview}><Text style={styles.fieldLabel}>BENCHLESS AI · {timeLabel(data.trainingTime)}</Text><Text style={styles.calmTitle}>A little time for you.</Text><Text style={styles.optionDetail}>Your next session is ready when you are.</Text></View>
+              <View style={styles.notificationPreview}><Text style={styles.fieldLabel}>BENCHLESS AI · {timeLabel(data.trainingTime)}</Text><Text style={styles.calmTitle}>A little time for you.</Text><Text style={styles.optionDetail}>If you enable workout reminders, your device will ask whether Benchless may notify you on the days and time you selected. You can change this later in Settings.</Text></View>
             </> : null}
 
             {screen === 14 ? <>
@@ -680,11 +706,11 @@ export default function OnboardingScreen() {
             {screen === 6 ? <Text style={styles.footerNote}>You can change this selection later.</Text> : null}
             {screen === 9 ? <Text style={styles.footerNote}>You’re in control of what you share.</Text> : null}
             {screen === 11 ? <Text style={styles.footerNote}>Plan adapts to your session check-ins.</Text> : null}
-            {screen === 12 ? <><Text style={styles.footerNote}>After 14 days, choose whether to continue at {data.membership === 'Annual' ? '$39.99 per year' : '$7.99 per month'}. This preview does not start a trial or take payment.</Text><View style={styles.legalLinks}><Pressable onPress={() => Alert.alert('Purchases', 'Purchases are not connected in this build.')}><Text style={styles.linkText}>Restore purchases</Text></Pressable><Text style={styles.linkDot}>·</Text><Pressable onPress={() => Alert.alert('Terms', 'Benchless AI provides strength-training coaching, not medical diagnosis or treatment. Stop training and seek qualified advice if you have new, severe or worsening symptoms.')}><Text style={styles.linkText}>Terms</Text></Pressable><Text style={styles.linkDot}>·</Text><Pressable onPress={() => Alert.alert('Privacy', 'Your onboarding choices are saved on this device. Do not enter detailed medical information in optional notes.')}><Text style={styles.linkText}>Privacy</Text></Pressable></View></> : null}
+          {screen === 12 ? <><Text style={styles.footerNote}>The offer and plan selection remain previews until store billing is connected. No trial has started.</Text><View style={styles.legalLinks}><Pressable onPress={() => Alert.alert('Purchases unavailable', 'Restore purchases will be available after store billing is connected.')}><Text style={styles.linkText}>Restore purchases</Text></Pressable><Text style={styles.linkDot}>·</Text><Pressable onPress={() => Alert.alert('Terms not configured', 'The approved Terms of Service link will appear when legal documents are ready. Benchless AI provides strength-training coaching, not medical diagnosis or treatment.')}><Text style={styles.linkText}>Terms</Text></Pressable><Text style={styles.linkDot}>·</Text><Pressable onPress={() => Alert.alert('Privacy information', 'Your onboarding choices are stored on this device and synced to your account after sign-in. Injury and safety answers are not sent to analytics.')}><Text style={styles.linkText}>Privacy</Text></Pressable></View></> : null}
             {screen === 13 ? <><Text style={styles.footerNote}>{remindersActive ? 'Workout reminders are scheduled for your selected days.' : 'You can change these preferences later.'}</Text><Pressable onPress={() => { void syncWorkoutReminders(false, data.days, data.trainingTime).catch(() => undefined); setRemindersActive(false); update('workoutReminders', false); go(14); }} style={styles.notNow}><Text style={styles.linkText}>Not now</Text></Pressable></> : null}
           </> : null}
           {screen === 14 ? <Text style={styles.footerNote}>Membership is not connected in this build. No trial or payment has started.</Text> : null}
-          {screen === 15 ? <><FooterButton label="Review my answers" onPress={() => go(8)} /><Pressable onPress={() => go(0)} style={styles.notNow}><Text style={styles.linkText}>Close for now</Text></Pressable><Pressable onPress={() => { const cleared = [...data.redFlags]; cleared.fill(false); update('redFlags', cleared); go(8); }} style={styles.notNow}><Text style={styles.linkText}>I answered by mistake</Text></Pressable></> : null}
+          {screen === 15 ? <><FooterButton label="Review my answers" onPress={() => go(8)} /><Pressable onPress={() => go(0)} style={styles.notNow}><Text style={styles.linkText}>Close for now</Text></Pressable></> : null}
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -713,9 +739,9 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   optionSymbol: { width: 29, height: 29, alignItems: 'center', justifyContent: 'center' }, optionSymbolSelected: {}, optionSymbolText: { color: colors.limeSoft, fontSize: 22, fontWeight: '600' }, optionThumb: { width: 38, height: 38, borderRadius: 8 }, optionCopy: { flex: 1 }, optionTitle: { color: colors.text, fontSize: designTokens.type.bodyCompact, lineHeight: designTokens.lineHeight.bodyCompact, fontWeight: '600' }, optionDetail: { color: colors.muted, fontSize: designTokens.type.footnote, lineHeight: 19, marginTop: 3 }, radio: { width: 22, height: 22, borderRadius: 12, borderWidth: 1, borderColor: colors.radioBorder, alignItems: 'center', justifyContent: 'center' }, radioSelected: { width: 23, height: 23, borderRadius: 12, backgroundColor: colors.lime, alignItems: 'center', justifyContent: 'center' }, radioTick: { color: colors.onLime, fontSize: 14, lineHeight: 17, fontWeight: '900' },
   tipCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 16, marginTop: 12 }, tipTitle: { color: colors.text, fontSize: 15, fontWeight: '600' }, toggleRow: { minHeight: 72, borderRadius: 16, backgroundColor: colors.surface, paddingHorizontal: 16, paddingVertical: 12, marginTop: 11, flexDirection: 'row', alignItems: 'center', gap: 12 }, switchTrack: { width: 46, height: 27, borderRadius: 14, backgroundColor: colors.switchOff, justifyContent: 'center', padding: 3 }, switchTrackOn: { backgroundColor: colors.lime }, switchKnob: { width: 21, height: 21, borderRadius: 11, backgroundColor: colors.text }, switchKnobOn: { alignSelf: 'flex-end', backgroundColor: colors.onLime },
   dayRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 18, gap: 7 }, dayChip: { flex: 1, aspectRatio: 0.88, borderRadius: 13, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }, dayChipSelected: { borderColor: colors.selectedBorder, backgroundColor: colors.surfaceSelected }, dayLetter: { color: colors.muted, fontSize: 17, fontWeight: '600' }, dayLetterSelected: { color: colors.limeSoft }, daysBadge: { alignSelf: 'flex-start', backgroundColor: colors.badge, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, marginTop: 14 }, daysBadgeText: { color: colors.limeSoft, fontSize: 11, fontWeight: '800' }, sessionList: { gap: 9, marginTop: 13 }, sessionRow: { minHeight: 57, borderRadius: 14, backgroundColor: colors.surface, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 11 }, sessionDay: { color: colors.muted, width: 32, fontSize: 12 }, sessionName: { color: colors.text, flex: 1, fontSize: 15, fontWeight: '600' }, sessionTime: { color: colors.muted, fontSize: 12 }, smallNote: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 12 }, validationText: { color: colors.red, fontSize: 12, marginTop: 12 }, safetyCopy: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 14 },
-  faceSwitch: { alignSelf: 'center', flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: 3, marginTop: 12 }, faceButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 7 }, faceButtonActive: { backgroundColor: colors.faceActive }, faceButtonText: { color: colors.muted, fontSize: 12, fontWeight: '600' }, faceButtonTextActive: { color: colors.limeSoft }, bodyPanel: { height: 280, marginTop: 12, borderRadius: 20, backgroundColor: colors.bodyPanel, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }, bodyFigure: { position: 'relative', width: 152, height: 250, alignItems: 'center', justifyContent: 'center' }, backFigure: { width: 144 }, bodyPhoto: { width: 152, height: 250, borderRadius: 18 }, backPhoto: { width: 144 }, figureHead: { position: 'absolute', top: 6, left: 83, width: 39, height: 45, borderRadius: 20, backgroundColor: colors.bodyHead, borderWidth: 2, borderColor: colors.bodyHeadBorder }, figureNeck: { position: 'absolute', top: 43, width: 25, height: 20, backgroundColor: colors.bodyHead }, figureTorso: { position: 'absolute', top: 56, width: 80, height: 116, borderRadius: 36, backgroundColor: colors.bodyTorso, borderWidth: 1, borderColor: colors.bodyTorsoBorder }, figureHip: { position: 'absolute', top: 153, width: 94, height: 45, borderRadius: 28, backgroundColor: colors.bodyTorso }, figureArmLeft: { position: 'absolute', top: 65, left: 34, width: 25, height: 115, borderRadius: 14, backgroundColor: colors.bodyArms, transform: [{ rotate: '9deg' }] }, figureArmRight: { position: 'absolute', top: 65, right: 34, width: 25, height: 115, borderRadius: 14, backgroundColor: colors.bodyArms, transform: [{ rotate: '-9deg' }] }, figureLegLeft: { position: 'absolute', top: 181, left: 63, width: 34, height: 112, borderRadius: 18, backgroundColor: colors.bodyLegs, transform: [{ rotate: '3deg' }] }, figureLegRight: { position: 'absolute', top: 181, right: 63, width: 34, height: 112, borderRadius: 18, backgroundColor: colors.bodyLegs, transform: [{ rotate: '-3deg' }] }, bodyHotspot: { position: 'absolute', width: 10, height: 10, marginLeft: -5, marginTop: -5, alignItems: 'center', justifyContent: 'center' }, markerSelected: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.lime, borderWidth: 1, borderColor: colors.onLime }, areaList: { gap: 8, marginTop: 8 }, sideActions: { flexDirection: 'row', alignItems: 'center', gap: 3 }, sideButton: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }, sideButtonSelected: { borderColor: colors.lime, backgroundColor: colors.lime }, sideButtonText: { color: colors.muted, fontSize: 12, fontWeight: '700' }, sideButtonTextSelected: { color: colors.onLime }, removeButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: 1 }, removeArea: { color: colors.muted, fontSize: 20, paddingHorizontal: 4 }, figureCaption: { color: colors.limeSoft, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginTop: -4 }, selectedArea: { minHeight: 58, borderRadius: 12, borderWidth: 1, borderColor: colors.selectedBorder, backgroundColor: colors.surfaceSelected, paddingHorizontal: 12, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  faceSwitch: { alignSelf: 'center', flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 10, padding: 3, marginTop: 12 }, faceButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 7 }, faceButtonActive: { backgroundColor: colors.faceActive }, faceButtonText: { color: colors.muted, fontSize: 12, fontWeight: '600' }, faceButtonTextActive: { color: colors.limeSoft }, bodyPanel: { height: 280, marginTop: 12, borderRadius: 20, backgroundColor: colors.bodyPanel, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }, bodyFigure: { position: 'relative', width: 152, height: 250, alignItems: 'center', justifyContent: 'center' }, backFigure: { width: 144 }, bodyPhoto: { width: 152, height: 250, borderRadius: 18 }, backPhoto: { width: 144 }, figureHead: { position: 'absolute', top: 6, left: 83, width: 39, height: 45, borderRadius: 20, backgroundColor: colors.bodyHead, borderWidth: 2, borderColor: colors.bodyHeadBorder }, figureNeck: { position: 'absolute', top: 43, width: 25, height: 20, backgroundColor: colors.bodyHead }, figureTorso: { position: 'absolute', top: 56, width: 80, height: 116, borderRadius: 36, backgroundColor: colors.bodyTorso, borderWidth: 1, borderColor: colors.bodyTorsoBorder }, figureHip: { position: 'absolute', top: 153, width: 94, height: 45, borderRadius: 28, backgroundColor: colors.bodyTorso }, figureArmLeft: { position: 'absolute', top: 65, left: 34, width: 25, height: 115, borderRadius: 14, backgroundColor: colors.bodyArms, transform: [{ rotate: '9deg' }] }, figureArmRight: { position: 'absolute', top: 65, right: 34, width: 25, height: 115, borderRadius: 14, backgroundColor: colors.bodyArms, transform: [{ rotate: '-9deg' }] }, figureLegLeft: { position: 'absolute', top: 181, left: 63, width: 34, height: 112, borderRadius: 18, backgroundColor: colors.bodyLegs, transform: [{ rotate: '3deg' }] }, figureLegRight: { position: 'absolute', top: 181, right: 63, width: 34, height: 112, borderRadius: 18, backgroundColor: colors.bodyLegs, transform: [{ rotate: '-3deg' }] }, bodyHotspot: { position: 'absolute', width: 44, height: 44, marginLeft: -22, marginTop: -22, alignItems: 'center', justifyContent: 'center' }, markerDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.bodyPanel, borderWidth: 2, borderColor: colors.limeSoft }, markerSelected: { backgroundColor: colors.lime, borderColor: colors.onLime }, markerComingSoon: { backgroundColor: colors.surface, borderColor: colors.muted, borderStyle: 'dashed' }, markerLegend: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }, markerLegendDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.lime, marginLeft: 2 }, markerLegendHollow: { width: 9, height: 9, borderRadius: 5, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.muted, marginLeft: 8 }, areaList: { gap: 8, marginTop: 8 }, sideActions: { flexDirection: 'row', alignItems: 'center', gap: 3 }, sideButton: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }, sideButtonSelected: { borderColor: colors.lime, backgroundColor: colors.lime }, sideButtonText: { color: colors.muted, fontSize: 12, fontWeight: '700' }, sideButtonTextSelected: { color: colors.onLime }, removeButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: 1 }, removeArea: { color: colors.muted, fontSize: 20, paddingHorizontal: 4 }, figureCaption: { color: colors.limeSoft, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginTop: -4 }, selectedArea: { minHeight: 58, borderRadius: 12, borderWidth: 1, borderColor: colors.selectedBorder, backgroundColor: colors.surfaceSelected, paddingHorizontal: 12, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   painCard: { backgroundColor: colors.surface, borderRadius: 18, padding: 17, marginTop: 23 }, fieldLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.55 }, painScale: { flexDirection: 'row', justifyContent: 'space-between', gap: 7, marginTop: 14 }, painNumber: { flex: 1, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }, painNumberSelected: { backgroundColor: colors.lime, borderColor: colors.lime }, painNumberText: { color: colors.text, fontSize: 16, fontWeight: '600' }, painNumberTextSelected: { color: colors.onLime }, scaleEnds: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 7, marginBottom: 24 }, scaleText: { color: colors.dim, fontSize: 11 }, onsetRow: { flexDirection: 'row', gap: 7, marginTop: 11 }, onsetChip: { flex: 1, borderRadius: 11, borderWidth: 1, borderColor: colors.border, paddingVertical: 10, alignItems: 'center' }, onsetChipSelected: { backgroundColor: colors.surfaceSelected, borderColor: colors.selectedBorder }, onsetText: { color: colors.muted, fontSize: 11 }, onsetTextSelected: { color: colors.limeSoft }, causeLabel: { marginTop: 22 }, textInput: { minHeight: 46, color: colors.text, borderRadius: 11, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, marginTop: 9, fontSize: 13 },
-  flagCard: { minHeight: 65, borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 12 }, checkbox: { width: 23, height: 23, borderRadius: 7, borderWidth: 1, borderColor: colors.checkBorder, alignItems: 'center', justifyContent: 'center' }, checkboxOn: { backgroundColor: colors.lime, borderColor: colors.lime }, checkboxTick: { color: colors.onLime, fontWeight: '900' }, flagText: { color: colors.text, fontSize: 13, lineHeight: 19, flex: 1 }, calmCard: { backgroundColor: colors.surfaceSelected, borderRadius: 16, padding: 16, marginTop: 13, gap: 4 }, calmTitle: { color: colors.text, fontSize: 15, lineHeight: 21, fontWeight: '600' }, stopCard: { marginTop: 24, backgroundColor: colors.redSurface, borderRadius: 18, borderWidth: 1, borderColor: colors.dangerBorder, padding: 20 }, stopIcon: { width: 35, height: 35, backgroundColor: colors.red, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }, stopIconText: { color: colors.background, fontSize: 22, fontWeight: '900' }, stopTitle: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '700' }, stopBody: { color: colors.dangerBody, fontSize: 14, lineHeight: 21, marginTop: 11 }, stopFoot: { color: colors.red, fontSize: 12, lineHeight: 18, marginTop: 14 }, selectedFlags: { marginTop: 10 },
+  flagCard: { minHeight: 72, borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 12, gap: 10 }, flagChoices: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }, flagChoice: { minWidth: 64, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }, flagChoiceSelected: { borderColor: colors.selectedBorder, backgroundColor: colors.surfaceSelected }, flagChoiceDanger: { borderColor: colors.dangerBorder, backgroundColor: colors.redSurface }, flagChoiceText: { color: colors.muted, fontSize: 13, fontWeight: '600' }, flagChoiceTextSelected: { color: colors.limeSoft }, flagText: { color: colors.text, fontSize: 13, lineHeight: 19 }, calmCard: { backgroundColor: colors.surfaceSelected, borderRadius: 16, padding: 16, marginTop: 13, gap: 4 }, calmTitle: { color: colors.text, fontSize: 15, lineHeight: 21, fontWeight: '600' }, stopCard: { marginTop: 24, backgroundColor: colors.redSurface, borderRadius: 18, borderWidth: 1, borderColor: colors.dangerBorder, padding: 20 }, stopIcon: { width: 35, height: 35, backgroundColor: colors.red, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }, stopIconText: { color: colors.background, fontSize: 22, fontWeight: '900' }, stopTitle: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '700' }, stopBody: { color: colors.dangerBody, fontSize: 14, lineHeight: 21, marginTop: 11 }, stopFoot: { color: colors.red, fontSize: 12, lineHeight: 18, marginTop: 14 }, selectedFlags: { marginTop: 10 },
   birthCard: { backgroundColor: colors.surface, borderRadius: 17, padding: 16, marginTop: 24 }, yearControl: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12 }, yearArrow: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceRaised }, yearArrowText: { color: colors.limeSoft, fontSize: 22, fontWeight: '500' }, yearInput: { color: colors.text, fontSize: 34, fontWeight: '600', minWidth: 130, textAlign: 'center', paddingVertical: 3 }, disclaimerCard: { minHeight: 120, borderRadius: 17, backgroundColor: colors.surface, padding: 16, marginTop: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, disclaimerSelected: { backgroundColor: colors.surfaceSelected }, checkMark: { width: 23, height: 23, borderRadius: 7, borderWidth: 1, borderColor: colors.checkBorder, alignItems: 'center', justifyContent: 'center' }, checkMarkOn: { backgroundColor: colors.lime, borderColor: colors.lime }, checkMarkText: { color: colors.background, fontWeight: '900' }, checkMarkTextOn: { color: colors.onLime },
   accountCard: { borderRadius: 18, backgroundColor: colors.surface, padding: 17, marginTop: 25 }, accountBadge: { alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 8, backgroundColor: colors.profileBadge, borderRadius: 7, marginBottom: 14 }, accountBadgeText: { color: colors.limeSoft, fontSize: 11, fontWeight: '800' }, accountFeature: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 11 }, accountFeatureSymbol: { width: 20, color: colors.limeSoft, fontSize: 20, textAlign: 'center' }, accountFeatureText: { color: colors.text, fontSize: 14, fontWeight: '500' }, accountChoice: { minHeight: 54, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }, accountChoiceSelected: { borderColor: colors.selectedBorder, backgroundColor: colors.surfaceSelected }, accountChoiceText: { color: colors.text, fontSize: 14, fontWeight: '600' }, accountChoiceCheck: { color: colors.limeSoft, fontSize: 16, position: 'absolute', right: 16 }, prototypeNote: { color: colors.dim, fontSize: 11, lineHeight: 16, marginTop: 13 },
   planNotice: { borderRadius: 15, padding: 15, backgroundColor: colors.surface, marginTop: 22 }, planNoticeTitle: { color: colors.text, fontSize: 16, fontWeight: '600', marginBottom: 4 }, planSession: { minHeight: 68, borderRadius: 15, backgroundColor: colors.surface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }, planSessionDay: { color: colors.limeSoft, width: 31, fontSize: 11, fontWeight: '800' }, adaptedBadge: { borderRadius: 6, backgroundColor: colors.badge, paddingHorizontal: 7, paddingVertical: 5 }, adaptedText: { color: colors.limeSoft, fontSize: 11, fontWeight: '800' },

@@ -1,0 +1,32 @@
+export type ExerciseCategory = 'Upper body' | 'Lower body' | 'Core' | 'Cardio & conditioning' | 'Mobility' | 'Full body';
+export type ExerciseType = 'Strength' | 'Cardio' | 'Conditioning' | 'Mobility' | 'Flexibility' | 'Plyometric';
+export type ExerciseCatalogItem = {
+  id: string;
+  slug: string;
+  name: string;
+  category: ExerciseCategory;
+  type: ExerciseType;
+  summary: string | null;
+  instructions: string[];
+  difficulty: 'Beginner' | 'Intermediate' | 'Advanced' | null;
+  movementPattern: string | null;
+  laterality: 'Bilateral' | 'Unilateral' | 'Alternating' | null;
+  impactLevel: 'Low' | 'Moderate' | 'High' | null;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  requiredEquipment: string[];
+  optionalEquipment: string[];
+  sourceName: string;
+  sourceAttribution: string | null;
+  sourceLicense: string | null;
+  media: { uri: string; kind: 'image' | 'video'; altText: string | null; attribution: string | null; license: string | null }[];
+};
+export type ExerciseCatalogPage = { items: ExerciseCatalogItem[]; hasMore: boolean; catalogVersion: string };
+export type ExerciseLibraryFilters = {
+  query: string;
+  category: string;
+  selectedMuscles: string[];
+  selectedEquipment: string[];
+  onlyMyEquipment: boolean;
+  filtersExpanded: boolean;
+};

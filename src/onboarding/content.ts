@@ -21,16 +21,28 @@ export const equipmentOptions = [
   { title: 'Bodyweight', detail: 'Just you and a little space.', symbol: '◌' },
 ];
 
-// MVP body map: one visible, tappable marker per supported location. Side is
-// chosen below the image, so no invisible or duplicate hotspots are needed.
-export const bodyMapMarkers: { area: BodyArea; side: Side; face: 'front' | 'back'; left: number; top: number }[] = [
-  { area: 'Shoulder', side: 'Left', face: 'front', left: 68, top: 19.1 },
-  { area: 'Knee', side: 'Left', face: 'front', left: 63, top: 68.3 },
-  { area: 'Ankle', side: 'Left', face: 'front', left: 63, top: 89.2 },
-  { area: 'Shoulder', side: 'Left', face: 'back', left: 67.1, top: 16.9 },
-  { area: 'Lower back', side: 'Left', face: 'back', left: 50, top: 32 },
-  { area: 'Knee', side: 'Left', face: 'back', left: 37.4, top: 69.6 },
-  { area: 'Ankle', side: 'Left', face: 'back', left: 36.5, top: 91.7 },
+export const supportedBodyAreas: BodyArea[] = ['Knee', 'Lower back', 'Shoulder', 'Ankle'];
+
+// Supported locations can be selected for setup. Other visible markers only
+// explain roadmap availability; they never enter the plan-driving area list.
+export const bodyMapMarkers: { area: BodyArea; side: Side; face: 'front' | 'back'; left: number; top: number; supported: boolean }[] = [
+  { area: 'Shoulder', side: 'Left', face: 'front', left: 68, top: 19.1, supported: true },
+  { area: 'Knee', side: 'Left', face: 'front', left: 63, top: 68.3, supported: true },
+  { area: 'Ankle', side: 'Left', face: 'front', left: 63, top: 89.2, supported: true },
+  { area: 'Head', side: 'Left', face: 'front', left: 50, top: 5, supported: false },
+  { area: 'Chest', side: 'Left', face: 'front', left: 50, top: 29, supported: false },
+  { area: 'Elbow', side: 'Left', face: 'front', left: 25, top: 40, supported: false },
+  { area: 'Wrist', side: 'Left', face: 'front', left: 19, top: 50, supported: false },
+  { area: 'Hip', side: 'Left', face: 'front', left: 50, top: 60, supported: false },
+  { area: 'Calf', side: 'Left', face: 'front', left: 71, top: 81, supported: false },
+  { area: 'Shoulder', side: 'Left', face: 'back', left: 67.1, top: 16.9, supported: true },
+  { area: 'Lower back', side: 'Left', face: 'back', left: 50, top: 32, supported: true },
+  { area: 'Knee', side: 'Left', face: 'back', left: 37.4, top: 69.6, supported: true },
+  { area: 'Ankle', side: 'Left', face: 'back', left: 36.5, top: 91.7, supported: true },
+  { area: 'Elbow', side: 'Left', face: 'back', left: 25, top: 39, supported: false },
+  { area: 'Wrist', side: 'Left', face: 'back', left: 18, top: 50, supported: false },
+  { area: 'Hip', side: 'Left', face: 'back', left: 50, top: 59, supported: false },
+  { area: 'Calf', side: 'Left', face: 'back', left: 71, top: 81, supported: false },
 ];
 
 export const redFlagQuestions = [
